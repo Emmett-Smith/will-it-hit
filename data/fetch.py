@@ -11,7 +11,7 @@ def get(url,data=None,hdr={}):
     raise SystemExit('failed '+url)
 def save(n,b): open(os.path.join(R,n),'wb').write(b); print(n,len(b))
 def have(n): return os.path.exists(os.path.join(R,n))
-HITS=['2008 TC3','2014 AA','2018 LA','2019 MO','2022 EB5','2022 WJ1','2023 CX1','2024 BX1','2024 RW1','2024 UQ','2024 XA1']
+HITS=['2008 TC3','2014 AA','2018 LA','2019 MO','2022 EB5','2022 WJ1','2023 CX1','2024 BX1','2024 RW1','2024 UQ','2024 XA1','2026 JN4','2026 RW1']
 for d in ['2024 YR4']+HITS:
     n='obs_'+d.replace(' ','')+'.json'
     if not have(n):
@@ -33,3 +33,5 @@ for d in HITS:
     import datetime as D
     a=D.datetime.fromisoformat(t[0][:10])-D.timedelta(3); e=D.datetime.fromisoformat(t[-1][:10])+D.timedelta(4)
     for b in B: hz(b,a.date(),e.date(),'2h' if b in('399','301') else '12h',f"hz_{b}_{d.replace(' ','')}.txt")
+
+if not have('pid.json'): save('pid.json',get('https://cneos.jpl.nasa.gov/pi/pid.json'))
