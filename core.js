@@ -139,7 +139,7 @@ const wrap = a => a - 2 * Math.PI * Math.round(a / (2 * Math.PI));
 // two whitened residuals; clock error of st seconds smears the measurement along the direction of motion
 function whiten(o, a, b) { const L = o.L; return [L[0] * a, L[1] * a + L[2] * b]; }
 function setWeights(path, obs) {
-  for (const o of obs) { const p = sky(path, o), q = sky(path, o, 1), c = Math.cos(o.dec), ra = wrap(q[0] - p[0]) * c / AS, rd = (q[1] - p[1]) / AS, A = o.sra * o.sra + ra * ra * o.st * o.st, B = ra * rd * o.st * o.st, D = o.sdec * o.sdec + rd * rd * o.st * o.st; const l11 = Math.sqrt(A), l21 = B / l11, l22 = Math.sqrt(D - l21 * l21); o.L = [1 / l11, -l21 / (l11 * l22), 1 / l22]; o.rate = Math.hypot(ra, rd); }
+  for (const o of obs) { const p = sky(path, o), q = sky(path, o, 1), c = Math.cos(o.dec), ra = wrap(q[0] - p[0]) * c / AS, rd = (q[1] - p[1]) / AS, A = o.sra * o.sra + ra * ra * o.st * o.st, B = ra * rd * o.st * o.st, D = o.sdec * o.sdec + rd * rd * o.st * o.st; const g = Math.sqrt(o.w || 1); const l11 = Math.sqrt(A), l21 = B / l11, l22 = Math.sqrt(D - l21 * l21); o.L = [g / l11, -g * l21 / (l11 * l22), g / l22]; o.rate = Math.hypot(ra, rd); }
 }
 function residuals(path, obs, out) { let k = 0; for (const o of obs) { const p = sky(path, o); const a = wrap(o.ra - p[0]) * Math.cos(o.dec) / AS, b = (o.dec - p[1]) / AS, w = whiten(o, a, b); out[k++] = w[0]; out[k++] = w[1]; } return out; }
 
@@ -159,27 +159,28 @@ function lsq(J, r, m, n) { // J column-major m x n. returns dx, Rinv columns (co
 // symmetric eigen decomposition (Jacobi)
 function eigen(S, n) { const A = S.slice(), V = new Float64Array(n * n); for (let i = 0; i < n; i++) V[i * n + i] = 1; for (let sw = 0; sw < 60; sw++) { let off = 0; for (let p = 0; p < n; p++) for (let q = p + 1; q < n; q++) { const a = A[p * n + q]; off += a * a; if (Math.abs(a) < 1e-300) continue; const th = (A[q * n + q] - A[p * n + p]) / (2 * a), t = (th >= 0 ? 1 : -1) / (Math.abs(th) + Math.sqrt(th * th + 1)), c = 1 / Math.sqrt(t * t + 1), s = t * c; for (let k = 0; k < n; k++) { const x = A[k * n + p], y = A[k * n + q]; A[k * n + p] = c * x - s * y; A[k * n + q] = s * x + c * y; } for (let k = 0; k < n; k++) { const x = A[p * n + k], y = A[q * n + k]; A[p * n + k] = c * x - s * y; A[q * n + k] = s * x + c * y; const u = V[k * n + p], w = V[k * n + q]; V[k * n + p] = c * u - s * w; V[k * n + q] = s * u + c * w; } } if (off < 1e-26) break; } return { val: Array.from({ length: n }, (_, i) => A[i * n + i]), V }; }
 
-// Fit an orbit: state y at time t0. Returns state, square root of the covariance (columns = independent one-sigma moves), residuals.
-function fit(eph, obsAll, t0, y0, opt = {}) {
-  placeObs(eph, obsAll); let y = Float64Array.from(y0), obs = obsAll.filter(o => !o.bad); const tA = Math.min(t0, ...obsAll.map(o => o.t)) - 3000, tB = Math.max(t0, ...obsAll.map(o => o.t)) + 100, mk = q => new Path(eph, t0, q, tA, tB, opt.hmax);
-  let chi = Infinity, sol, res, dp = opt.dp || 100, dv = opt.dv || 1e-4;
-  const rejectOn = opt.reject !== false; let settled = 0;
-  for (let it = 0; it < (opt.iters || 25); it++) {
-    const base = mk(y); setWeights(base, obsAll); const m = 2 * obs.length; res = residuals(base, obs, new Float64Array(m)); let c = 0; for (const r of res) c += r * r;
-    const J = new Float64Array(6 * m), a = new Float64Array(m), b = new Float64Array(m);
+// How far is each telescope's whole night from the orbit, in its own error bars? Nights that disagree count for less (Student-t weights).
+function weighNights(path, obs, nu) {
+  const N = new Map(); for (const o of obs) { o.w = 1; let q = N.get(o.night); if (!q) N.set(o.night, q = []); q.push(o); }
+  setWeights(path, obs); let like = 0;
+  for (const q of N.values()) { let a = 0, b = 0; const r = residuals(path, q, new Float64Array(2 * q.length)); for (let i = 0; i < q.length; i++) { a += r[2 * i]; b += r[2 * i + 1]; } const z2 = (a * a + b * b) / q.length, w = (nu + 2) / (nu + z2); for (const o of q) { o.w = w; o.z = Math.sqrt(z2); } like += (nu + 2) / 2 * Math.log(1 + z2 / nu); }
+  setWeights(path, obs); return like;
+}
+// Fit an orbit: state y at time t0. Returns state, square root of the covariance (columns = independent one-sigma moves), path.
+function fit(eph, obs, t0, y0, opt = {}) {
+  placeObs(eph, obs); let y = Float64Array.from(y0); const tA = Math.min(t0, ...obs.map(o => o.t)) - 3000, tB = Math.max(t0, ...obs.map(o => o.t)) + 100, mk = q => new Path(eph, t0, q, tA, tB, opt.hmax), m = 2 * obs.length;
+  let chi = Infinity, sol, res, dp = opt.dp || 100, dv = opt.dv || 1e-4, base = mk(y), calm = 0; const nu = opt.nu === undefined ? 4 : opt.nu, trust = (p, it) => nu && it > 1 ? weighNights(p, obs, nu) : setWeights(p, obs);
+  const cost = p => { const r = residuals(p, obs, a); let c = 0; for (const x of r) c += x * x; return c; }, a = new Float64Array(m), b = new Float64Array(m);
+  for (const o of obs) o.w = 1;
+  for (let it = 0; it < (opt.iters || 40); it++) {
+    trust(base, it); res = residuals(base, obs, new Float64Array(m)); let c = 0; for (const r of res) c += r * r;
+    const J = new Float64Array(6 * m);
     for (let j = 0; j < 6; j++) { const h = j < 3 ? dp : dv, u = y.slice(), v = y.slice(); u[j] += h; v[j] -= h; residuals(mk(u), obs, a); residuals(mk(v), obs, b); for (let i = 0; i < m; i++) J[j * m + i] = (b[i] - a[i]) / (2 * h); }
-    sol = lsq(J, res, m, 6); let dx = sol.dx, f = 1; const y1 = y.slice(); for (let j = 0; j < 6; j++) y1[j] += dx[j];
-    // back off if a full step makes things worse
-    for (; f > 1e-3; f /= 2) { for (let j = 0; j < 6; j++) y1[j] = y[j] + f * dx[j]; let q = 0; const rr = residuals(mk(y1), obs, a); for (const r of rr) q += r * r; if (q <= c * (1 + 1e-9) + 1e-6) { chi = q; break; } }
-    y = y1;
-    if (sol.drop < 1e-4 || f < 1) settled++; else settled = 0;
-    if (settled) { if (!rejectOn) { if (sol.drop < 1e-4) break; continue; }
-      const p = mk(y); setWeights(p, obsAll); let changed = 0; const r2 = residuals(p, obsAll, new Float64Array(2 * obsAll.length));
-      obsAll.forEach((o, i) => { const q = r2[2 * i] ** 2 + r2[2 * i + 1] ** 2; const bad = o.bad ? q > 7 : q > 9; if (bad !== !!o.bad) changed++; o.bad = bad; o.chi = q; });
-      if (obsAll.filter(o => !o.bad).length < Math.max(3, 0.5 * obsAll.length)) { obsAll.forEach(o => o.bad = false); break; }
-      obs = obsAll.filter(o => !o.bad); if (!changed && sol.drop < 1e-4) break; settled = 0; }
+    sol = lsq(J, res, m, 6); let f = 1, y1, p1; // back off if a full step makes things worse
+    for (; f > 1e-3; f /= 2) { y1 = y.slice(); for (let j = 0; j < 6; j++) y1[j] += f * sol.dx[j]; p1 = mk(y1); chi = cost(p1); if (chi <= c * (1 + 1e-9) + 1e-6) break; }
+    y = y1; base = p1; calm = sol.drop < 1e-5 ? calm + 1 : 0; if (it > 2 && calm) break;
   }
-  return { t0, y, S: sol.Ri, chi, m: 2 * obs.length, used: obs.length, path: mk(y) };
+  return { t0, y, S: sol.Ri, chi, m, used: obs.length, path: base };
 }
 // weakest direction: the line along which the data allow the orbit to slide. In whitened units via plan(target map).
 function propagate(eph, t0, y, t1, tol = 1e-3) { return new Integrator(eph, t0, y, 1, tol).to(t1); }
@@ -209,6 +210,6 @@ function encounter(eph, t0, y0, t1, tw) { // tw: start looking here
 const captureRadius = (vinf, R = RE, gm = GM[IE]) => R * Math.sqrt(1 + 2 * gm / (R * vinf * vinf));
 function rng(seed) { let a = seed >>> 0; const u = () => { a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; const g = () => Math.sqrt(-2 * Math.log(1 - u())) * Math.cos(2 * Math.PI * u()); return { u, g }; }
 
-const API = { C, AU, DAY, RE, RM, D2R, AS, NAMES, GM, IE, IM, utcMs, tdbOf, msOf, Ephem, earthRot, mulv, tmulv, geodetic, deriv, setTableau, Integrator, Path, placeObs, sky, setWeights, residuals, lsq, eigen, fit, propagate, hyper, encounter, captureRadius, rng, wrap };
+const API = { C, AU, DAY, RE, RM, D2R, AS, NAMES, GM, IE, IM, utcMs, tdbOf, msOf, Ephem, earthRot, mulv, tmulv, geodetic, deriv, setTableau, Integrator, Path, placeObs, sky, setWeights, residuals, lsq, eigen, fit, weighNights, propagate, hyper, encounter, captureRadius, rng, wrap };
 if (typeof module !== 'undefined') module.exports = API; else root.Core = API;
 })(typeof self !== 'undefined' ? self : this);

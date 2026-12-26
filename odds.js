@@ -9,11 +9,13 @@ const STATION = { '703': .8, '691': .6, '644': .6, 'D29': 1, 'E12': .75, 'F51': 
 function prepare(list, sites, opt = {}) { // raw records -> weighted observations
   const L = list.map(o => ({ t: C.tdbOf(C.utcMs(o.t)), utc: o.t, sub: o.sub, stn: o.s, ra: o.ra * D2R, dec: o.dec * D2R, r: o.r, cat: o.cat, mag: o.mag, dut1: o.u || 0, space: o.space, site: o.rove || (sites[o.s] && sites[o.s].slice(0, 3)) })), night = {};
   for (const o of L) { const k = o.stn + Math.floor((o.t / DAY) * 1 + (o.site ? Math.atan2(o.site[1], o.site[0]) / 2 / Math.PI : 0)); (night[k] = night[k] || []).push(o); }
+  // Learned from how telescopes disagreed with each other up to Jan 25, 2025, before the odds peaked (calibrate.js):
+  // reported errors are honest on most nights, plus 0.02 arcsec and 0.06 s of clock error shared by the whole night. See weighNights for the bad nights.
+  const floor = opt.floor === undefined ? .05 : opt.floor, clock = opt.clock === undefined ? .1 : opt.clock;
   for (const k in night) for (const o of night[k]) {
-    const base = /USNO|UCAC/.test(o.cat) ? 1.5 : STATION[o.stn] || 1, many = Math.sqrt(Math.max(1, night[k].length / 4)), floor = opt.floor === undefined ? .1 : opt.floor;
-    // a reported error is believed, down to a floor for star-catalog and timing trouble nobody reports
-    const s = q => (o.r && opt.reported !== false ? Math.hypot(Math.min(o.r[q], 3), o.space ? .02 : floor) : base) * many;
-    o.sra = s(0); o.sdec = s(1); o.st = opt.clock === undefined ? (o.space ? .1 : .5) : opt.clock;
+    const n = night[k].length, base = (/USNO|UCAC/.test(o.cat) ? 1.5 : STATION[o.stn] || 1) * Math.sqrt(Math.max(1, n / 4));
+    const s = q => o.r ? Math.sqrt(Math.min(o.r[q], 3) ** 2 + n * floor ** 2) : base;
+    o.night = k; o.sra = s(0); o.sdec = s(1); o.st = (o.r ? clock : .5) * Math.sqrt(n);
   }
   return L;
 }
@@ -36,7 +38,7 @@ const score = (eph, g, obs) => { const T = obs.map(o => o.t), p = new C.Path(eph
 function firstOrbit(eph, obs) {
   const S = obs.filter(o => o.t - obs[0].t < 4 * DAY); let best = null;
   const G = guesses(eph, S).map(g => ({ ...g, c: score(eph, g, S) })).sort((a, b) => a.c - b.c);
-  for (const g of G.slice(0, 8)) { let f; try { f = C.fit(eph, S, g.t0, g.y, { reject: false, iters: 15 }); } catch (e) { continue; } if (isFinite(f.chi) && (!best || f.chi < best.chi)) best = f; }
+  for (const g of G.slice(0, 8)) { let f; try { f = C.fit(eph, S, g.t0, g.y, { nu: 0, iters: 15 }); } catch (e) { continue; } if (isFinite(f.chi) && (!best || f.chi < best.chi)) best = f; }
   return best;
 }
 
@@ -57,23 +59,24 @@ function disc(m, G, R) {
 }
 function basis(S) { let k = [0, 0, 1], d = S[2]; const e = [k[0] - d * S[0], k[1] - d * S[1], k[2] - d * S[2]], n = Math.hypot(...e), y = e.map(x => x / n), x = [y[1] * S[2] - y[2] * S[1], y[2] * S[0] - y[0] * S[2], y[0] * S[1] - y[1] * S[0]]; return [x, y]; }
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-// Slide along the weak direction and find where the string of possible asteroids passes the planet, then measure the bell curve there.
+// Slide along the weak direction and find every place where the string of possible asteroids sweeps over the planet (there can be two),
+// then measure the bell curve at each and add them up.
 function chance(eph, f, t1, body = IE, opt = {}) {
-  const w = opt.weak || weak(eph, f, t1), N = opt.n || 41, span = opt.span || 5.5, line = [];
+  const w = opt.weak || weak(eph, f, t1), N = opt.n || 61, span = opt.span || 5.5, line = [], g = (Math.sqrt(5) - 1) / 2;
   const at = s => { const q = target(eph, f, w.map(x => x * s), t1, body); return { s, q, r: q.b }; };
   for (let i = 0; i < N; i++) line.push(at(-span + 2 * span * i / (N - 1)));
-  let k = 0; line.forEach((p, i) => { if (p.r < line[k].r) k = i; });
-  let lo = line[Math.max(0, k - 1)].s, hi = line[Math.min(N - 1, k + 1)].s; const g = (Math.sqrt(5) - 1) / 2; let a = at(hi - g * (hi - lo)), b = at(lo + g * (hi - lo));
-  for (let i = 0; i < 28; i++) { if (a.r < b.r) { hi = b.s; b = a; a = at(hi - g * (hi - lo)); } else { lo = a.s; a = b; b = at(lo + g * (hi - lo)); } }
-  const best = a.r < b.r ? a : b; let z0 = w.map(x => x * best.s), q0 = best.q, X, Y, m; const G = [new Float64Array(6), new Float64Array(6)], end = line[Math.min(N - 1, k + 1)], slope = Math.max(1, Math.abs(end.r - best.r) / Math.max(1e-9, Math.abs(end.s - best.s))), dz = Math.min(.3, 1500 / slope);
-  for (let it = 0; it < (opt.iters || 6); it++) { // Newton: the most likely orbit that goes straight through the center
-    [X, Y] = basis(q0.S);
-    for (let j = 0; j < 6; j++) { const u = z0.slice(), v = z0.slice(); u[j] += dz; v[j] -= dz; const p = target(eph, f, u, t1, body), n = target(eph, f, v, t1, body); G[0][j] = (dot(p.B, X) - dot(n.B, X)) / (2 * dz); G[1][j] = (dot(p.B, Y) - dot(n.B, Y)) / (2 * dz); }
-    m = [dot(q0.B, X), dot(q0.B, Y)]; for (let j = 0; j < 6; j++) { m[0] -= G[0][j] * z0[j]; m[1] -= G[1][j] * z0[j]; }
-    let A = 0, B = 0, D = 0; for (let j = 0; j < 6; j++) { A += G[0][j] ** 2; B += G[0][j] * G[1][j]; D += G[1][j] ** 2; } const det = A * D - B * B; if (!(det > 1e-6 * A * D * 1e-6)) break;
-    const c0 = -(D * m[0] - B * m[1]) / det, c1 = -(A * m[1] - B * m[0]) / det, zn = z0.map((_, j) => G[0][j] * c0 + G[1][j] * c1); if (Math.hypot(...zn) > 7) break; const move = Math.hypot(...zn.map((x, j) => x - z0[j])), qn = target(eph, f, zn, t1, body); if (qn.b > 3 * q0.b + 3000 && it) break; if (qn.b > 1e6) break; z0 = zn; q0 = qn; if (move < 1e-3) break; }
-  const Rc = body === IM ? C.captureRadius(q0.vinf, C.RM, GM[IM]) : C.captureRadius(q0.vinf), d = disc(m, G, Rc);
-  return { p: d.p, s: best.s, sigma: Math.hypot(...z0), miss: best.r, Rc, vinf: q0.vinf, t: q0.t, l1: d.l1, l2: d.l2, G, m, z0, line, weak: w, X, Y };
+  const hits = []; let near = null;
+  for (let k = 0; k < N; k++) {
+    const L = line[Math.max(0, k - 1)], R = line[Math.min(N - 1, k + 1)]; if (line[k].r > L.r || line[k].r > R.r || (k && line[k].r === L.r)) continue;
+    let lo = L.s, hi = R.s, a = at(hi - g * (hi - lo)), b = at(lo + g * (hi - lo));
+    for (let i = 0; i < 28; i++) { if (a.r < b.r) { hi = b.s; b = a; a = at(hi - g * (hi - lo)); } else { lo = a.s; a = b; b = at(lo + g * (hi - lo)); } }
+    const o = a.r < b.r ? a : b, z = w.map(x => x * o.s), q0 = o.q, [X, Y] = basis(q0.S), G = [new Float64Array(6), new Float64Array(6)], slope = Math.max(1, Math.abs(R.r - o.r) / Math.max(1e-9, Math.abs(R.s - o.s)), Math.abs(L.r - o.r) / Math.max(1e-9, Math.abs(L.s - o.s))), dz = Math.min(.3, 1500 / slope);
+    for (let j = 0; j < 6; j++) { const u = z.slice(), v = z.slice(); u[j] += dz; v[j] -= dz; const p = target(eph, f, u, t1, body), n = target(eph, f, v, t1, body); G[0][j] = (dot(p.B, X) - dot(n.B, X)) / (2 * dz); G[1][j] = (dot(p.B, Y) - dot(n.B, Y)) / (2 * dz); }
+    const m = [dot(q0.B, X), dot(q0.B, Y)]; for (let j = 0; j < 6; j++) { m[0] -= G[0][j] * z[j]; m[1] -= G[1][j] * z[j]; }
+    const Rc = body === IM ? C.captureRadius(q0.vinf, C.RM, GM[IM]) : C.captureRadius(q0.vinf), d = disc(m, G, Rc), h = { p: d.p, s: o.s, miss: o.r, Rc, vinf: q0.vinf, t: q0.t, l1: d.l1, l2: d.l2, G, m, z, X, Y };
+    if (!near || h.miss < near.miss) near = h; if (h.miss < 10 * Rc) hits.push(h);
+  }
+  hits.sort((a, b) => b.p - a.p); const top = hits[0] || near; return { ...top, p: hits.reduce((s, h) => s + h.p, 0), hits, line, weak: w };
 }
 function weak(eph, f, t1) { // six test moves, one far-future displacement each; strongest combination wins
   const t = Math.min(t1, f.t0 + 2900 * DAY) - 9 * DAY, y0 = C.propagate(eph, f.t0, f.y, t, 1e-4), J = [], e = .02; for (let k = 0; k < 6; k++) { const z = new Array(6).fill(0); z[k] = e; const p = C.propagate(eph, f.t0, from(f, z), t, 1e-4); J.push([p[0] - y0[0], p[1] - y0[1], p[2] - y0[2]]); }
