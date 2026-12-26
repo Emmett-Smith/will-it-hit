@@ -13,5 +13,5 @@ for e in json.load(open(os.path.join(R,'poly.json')))['events']:
         if not cur or not r['data']: break
     out[k]={'question':m['question'],'rules':m['description'],'volume':m.get('volume'),'closed':m.get('closedTime'),'price':sorted(pts.items())}
     print(k,len(pts),out[k]['price'][:1],out[k]['price'][-1:])
-json.dump(out,open(os.path.join(R,'poly_prices.json'),'w'))
+json.dump(out,open(os.path.join(R,'..','prices.json'),'w'))
 print(out['3']['rules'])

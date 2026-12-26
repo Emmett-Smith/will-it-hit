@@ -1,7 +1,7 @@
 // "Will NASA say 3% or more?" People bet on that while it was happening. What did NASA's own numbers imply?
 // The odds are a fair game: today's odds are the average of tomorrow's. So they can only fall to zero if they often climb first.
 // Simulate it: the true miss distance is drawn from today's bell curve, new measurements shrink the bell on NASA's schedule, and the center wanders accordingly.
-const C = require('./core.js'), S = require('./data/sentry.json').filter(r => r.pct && r.sig3), P = require('./data/raw/poly_prices.json');
+const C = require('./core.js'), S = require('./data/sentry.json').filter(r => r.pct && r.sig3), P = require('./data/prices.json');
 const Rc = 8343, OFF = 2017, W = 2 * Math.sqrt(Rc * Rc - OFF * OFF), phi = x => Math.exp(-x * x / 2) / Math.sqrt(2 * Math.PI), day = r => Date.parse(r.date.replace(/-/g, ' ') + ' 17:00 UTC') / 1000;
 const { erf } = require('./odds.js'), odds = (m, s) => 0.5 * (erf((m + W / 2) / s / Math.SQRT2) - erf((m - W / 2) / s / Math.SQRT2));
 function reach(i, level, n = 40000, seed = 1) { // chance NASA's published odds ever get to `level`, starting from solution i

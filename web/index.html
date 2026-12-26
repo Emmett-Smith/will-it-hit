@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Will it hit? Asteroid 2024 YR4, day by day</title>
+<meta name="description" content="Rebuild the odds of asteroid 2024 YR4 hitting Earth from the raw telescope measurements, in 3D in your browser.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<section id="stage">
+  <canvas id="gl" tabindex="0" aria-label="3D view of possible asteroids passing Earth and the Moon. Drag to turn, scroll to zoom."></canvas>
+  <span id="tagE" class="tag" hidden>Earth</span><span id="tagM" class="tag" hidden>Moon</span>
+  <header>
+    <h1>Will it hit?</h1>
+    <p id="big"></p>
+    <p id="say" role="status"></p>
+    <p id="nasa"></p>
+  </header>
+  <div id="views" role="group" aria-label="What to watch"><button data-v="earth" aria-pressed="true">Earth</button><button data-v="moon" aria-pressed="false">Moon</button><button data-v="both" aria-pressed="false">Both, to scale</button></div>
+  <aside id="scopes">
+    <h2>Take away a telescope</h2>
+    <p id="scopesay"></p>
+    <canvas id="map" aria-label="Map of the telescopes that measured the asteroid"></canvas>
+    <ul id="list"></ul>
+    <button id="back" hidden>Put them all back</button>
+  </aside>
+  <div id="fly"><button id="flygo">Fly past</button><input id="time" type="range" min="0" max="136" step="0.25" aria-label="Time during the pass"><output id="timev"></output></div>
+  <div id="days"><button id="play" class="main">Play</button><canvas id="line" tabindex="0" role="slider" aria-label="Date"></canvas></div>
+</section>
+<main>
+  <section id="score"><div><h2>Does it match NASA?</h2><p id="scoretext"></p></div><figure id="scorechart"></figure></section>
+  <section id="real"><div class="wide"><h2>Does it work on asteroids that really hit?</h2><p id="realtext"></p></div>
+    <div id="globebox"><canvas id="globe" aria-label="Globe with predicted landing points and the place the fireball was seen"></canvas><p id="globesay" role="status"></p><label id="cutl">Measurements used <input id="cut" type="range" min="0" step="1"><output id="cutv"></output></label></div>
+    <div id="realtable"></div></section>
+  <section id="bets"><div><h2>What the betting market missed</h2><p id="bettext"></p></div><figure id="betchart"></figure></section>
+  <section id="how"><h2>How it works</h2><div class="cols">
+    <div><h3>Find the orbit</h3><p>Each measurement is two angles: where the asteroid appeared against the stars. The code tries hundreds of distances and speeds, keeps the ones that fit, then nudges the orbit until it passes through all of them.</p></div>
+    <div><h3>Fly it to 2032</h3><p>Gravity from the Sun, the Moon and all eight planets, Earth's bulge, and Einstein's correction near the Sun. Over eight years it stays within 20 km of NASA's own path from the same start.</p></div>
+    <div><h3>Weigh the telescopes</h3><p>A telescope's errors within one night tend to lean the same way, so a night counts as a group. Nights that disagree with everyone else count for less. None are thrown out.</p></div>
+    <div><h3>Count the hits</h3><p>Uncertainty stretches the possible asteroids into a string millions of kilometers long and only a few kilometers thick. The odds are the share of the string that Earth covers.</p></div>
+  </div></section>
+  <section id="limits"><h2>What to keep in mind</h2><ul id="limittext"></ul></section>
+  <footer>Physics, fitting and odds are plain JavaScript with no libraries. three.js draws the picture. Measurements: Minor Planet Center. Planet positions and impact list: NASA/JPL. NASA odds by date: Wikipedia's table of archived JPL pages. Earth image: NASA Blue Marble. Moon image: NASA/LRO. Prices: Polymarket. Built with AI assistance.</footer>
+</main>
+<script src="three.js"></script><script src="earth.js"></script><script src="data.js"></script>
+<script src="scene.js"></script><script src="view.js"></script><script src="more.js"></script>
+</body>
+</html>

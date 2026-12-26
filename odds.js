@@ -9,8 +9,8 @@ const STATION = { '703': .8, '691': .6, '644': .6, 'D29': 1, 'E12': .75, 'F51': 
 function prepare(list, sites, opt = {}) { // raw records -> weighted observations
   const L = list.map(o => ({ t: C.tdbOf(C.utcMs(o.t)), utc: o.t, sub: o.sub, stn: o.s, ra: o.ra * D2R, dec: o.dec * D2R, r: o.r, cat: o.cat, mag: o.mag, dut1: o.u || 0, space: o.space, site: o.rove || (sites[o.s] && sites[o.s].slice(0, 3)) })), night = {};
   for (const o of L) { const k = o.stn + Math.floor((o.t / DAY) * 1 + (o.site ? Math.atan2(o.site[1], o.site[0]) / 2 / Math.PI : 0)); (night[k] = night[k] || []).push(o); }
-  // Learned from how telescopes disagreed with each other up to Jan 25, 2025, before the odds peaked (calibrate.js):
-  // reported errors are honest on most nights, plus 0.02 arcsec and 0.06 s of clock error shared by the whole night. See weighNights for the bad nights.
+  // On top of its reported error, a whole night shares 0.05 arcsec of star-catalog error and 0.1 s of clock error.
+  // calibrate.js picks these by checking which values best forecast where 2024 YR4 turned out to be. Bad nights: see weighNights.
   const floor = opt.floor === undefined ? .05 : opt.floor, clock = opt.clock === undefined ? .1 : opt.clock;
   for (const k in night) for (const o of night[k]) {
     const n = night[k].length, base = (/USNO|UCAC/.test(o.cat) ? 1.5 : STATION[o.stn] || 1) * Math.sqrt(Math.max(1, n / 4));
@@ -69,7 +69,7 @@ function chance(eph, f, t1, body = IE, opt = {}) {
   for (let k = 0; k < N; k++) {
     const L = line[Math.max(0, k - 1)], R = line[Math.min(N - 1, k + 1)]; if (line[k].r > L.r || line[k].r > R.r || (k && line[k].r === L.r)) continue;
     let lo = L.s, hi = R.s, a = at(hi - g * (hi - lo)), b = at(lo + g * (hi - lo));
-    for (let i = 0; i < 28; i++) { if (a.r < b.r) { hi = b.s; b = a; a = at(hi - g * (hi - lo)); } else { lo = a.s; a = b; b = at(lo + g * (hi - lo)); } }
+    for (let i = 0; i < 28 && hi - lo > 1e-5; i++) { if (a.r < b.r) { hi = b.s; b = a; a = at(hi - g * (hi - lo)); } else { lo = a.s; a = b; b = at(lo + g * (hi - lo)); } }
     const o = a.r < b.r ? a : b, z = w.map(x => x * o.s), q0 = o.q, [X, Y] = basis(q0.S), G = [new Float64Array(6), new Float64Array(6)], slope = Math.max(1, Math.abs(R.r - o.r) / Math.max(1e-9, Math.abs(R.s - o.s)), Math.abs(L.r - o.r) / Math.max(1e-9, Math.abs(L.s - o.s))), dz = Math.min(.3, 1500 / slope);
     for (let j = 0; j < 6; j++) { const u = z.slice(), v = z.slice(); u[j] += dz; v[j] -= dz; const p = target(eph, f, u, t1, body), n = target(eph, f, v, t1, body); G[0][j] = (dot(p.B, X) - dot(n.B, X)) / (2 * dz); G[1][j] = (dot(p.B, Y) - dot(n.B, Y)) / (2 * dz); }
     const m = [dot(q0.B, X), dot(q0.B, Y)]; for (let j = 0; j < 6; j++) { m[0] -= G[0][j] * z[j]; m[1] -= G[1][j] * z[j]; }
