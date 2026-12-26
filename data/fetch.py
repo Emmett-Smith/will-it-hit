@@ -35,3 +35,5 @@ for d in HITS:
     for b in B: hz(b,a.date(),e.date(),'2h' if b in('399','301') else '12h',f"hz_{b}_{d.replace(' ','')}.txt")
 
 if not have('pid.json'): save('pid.json',get('https://cneos.jpl.nasa.gov/pi/pid.json'))
+if not have('yr4_wiki.txt'): save('yr4_wiki.txt',get('https://en.wikipedia.org/w/index.php?title=2024_YR4&action=raw'))
+if not have('poly.json'): save('poly.json',get('https://gamma-api.polymarket.com/public-search?q=asteroid&limit_per_type=50&events_status=closed'))
