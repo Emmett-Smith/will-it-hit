@@ -82,6 +82,13 @@ function weak(eph, f, t1) { // six test moves, one far-future displacement each;
   const t = Math.min(t1, f.t0 + 2900 * DAY) - 9 * DAY, y0 = C.propagate(eph, f.t0, f.y, t, 1e-4), J = [], e = .02; for (let k = 0; k < 6; k++) { const z = new Array(6).fill(0); z[k] = e; const p = C.propagate(eph, f.t0, from(f, z), t, 1e-4); J.push([p[0] - y0[0], p[1] - y0[1], p[2] - y0[2]]); }
   const M = new Float64Array(36); for (let i = 0; i < 6; i++) for (let j = 0; j < 6; j++) M[6 * i + j] = dot(J[i], J[j]); const E = C.eigen(M, 6); let b = 0; for (let i = 1; i < 6; i++) if (E.val[i] > E.val[b]) b = i; const w = []; for (let i = 0; i < 6; i++) w.push(E.V[6 * i + b]); const l = Math.hypot(...w); const g = l * (w[w.reduce((a, x, i) => Math.abs(x) > Math.abs(w[a]) ? i : a, 0)] < 0 ? -1 : 1); return w.map(x => x / g);
 }
-const API = { STATION, prepare, guesses, score, firstOrbit, from, target, chance, weak, disc, basis, erf };
+// ---------- what the page needs to know about one fit ----------
+const END = C.tdbOf(C.utcMs('2032-12-30T00:00:00'));
+function summary(eph, f, t1) {
+  const c = chance(eph, f, t1), m = chance(eph, f, t1, IM, { weak: c.weak }), r = (x, d) => +x.toPrecision(d);
+  const at = s => { const n = c.line.length, u = (s + 5.5) / 11 * (n - 1), i = Math.floor(u), g = u - i; return [0, 1, 2].map(k => c.line[i].q.B[k] * (1 - g) + c.line[i + 1].q.B[k] * g); };
+  return { p: r(100 * c.p, 4), moon: r(100 * m.p, 3), sig3: Math.round(1.5 * Math.hypot(...[0, 1, 2].map(k => at(1)[k] - at(-1)[k]))), b: c.line.map(q => q.q.B.map(x => Math.round(x))), t: c.line.map(q => Math.round(q.q.t - END)), hits: c.hits.map(h => ({ s: r(h.s, 4), p: r(100 * h.p, 3) })) };
+}
+const API = { END, summary, STATION, prepare, guesses, score, firstOrbit, from, target, chance, weak, disc, basis, erf };
 if (typeof module !== 'undefined') module.exports = API; else root.Odds = API;
 })(typeof self !== 'undefined' ? self : this);
